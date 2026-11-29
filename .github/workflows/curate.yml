@@ -18,9 +18,9 @@ on:
         type: string
         required: true
       provider:
-        description: Scorer to use
+        description: Scorer to use; empty means the runner's [score] provider
         type: string
-        default: anthropic
+        default: ""
       date:
         description: Replay a past collection day (YYYY-MM-DD); empty means today
         type: string
@@ -104,7 +104,10 @@ jobs:
           PROVIDER: ${{ inputs.provider }}
           DAY: ${{ inputs.date }}
         run: |
-          arguments=(--config "$CONFIG" --deploy --provider "$PROVIDER")
+          arguments=(--config "$CONFIG" --deploy)
+          if [ -n "$PROVIDER" ]; then
+            arguments+=(--provider "$PROVIDER")
+          fi
           if [ -n "$DAY" ]; then
             arguments+=(--date "$DAY")
           fi
