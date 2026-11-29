@@ -332,6 +332,38 @@ class TestScoreDay:
         assert scorer.calls == EXPECTED_ATTEMPTS
 
 
+class TestTruncatedResponse:
+    """The truncated text is kept for a person, never for replay."""
+
+    def test_it_is_saved_beside_the_response_under_another_name(self, tmp_path: Path):
+        path = tmp_path / "2026-11-29.json"
+        with pytest.raises(ScoreError, match=r"2026-11-29\.truncated\.txt"):
+            score_day(TruncatingScorer(), [], PROMPT, raw_path=path)
+
+        assert (tmp_path / "2026-11-29.truncated.txt").read_text(
+            encoding="utf-8"
+        ) == '{"dropped": {'
+        assert not path.exists()
+
+    def test_it_is_not_retried(self, tmp_path: Path):
+        """The retry asks for the same output, so it would truncate again."""
+        scorer = TruncatingScorer()
+        with pytest.raises(TruncatedResponseError):
+            score_day(scorer, [], PROMPT, raw_path=tmp_path / "2026-11-29.json")
+
+        assert scorer.calls == 1
+
+    def test_a_later_success_removes_it(self, tmp_path: Path):
+        """A leftover would suggest the day that published was cut short."""
+        stale = tmp_path / "2026-11-29.truncated.txt"
+        stale.write_text("{", encoding="utf-8")
+        score_day(
+            FlakyScorer(until=1), [], PROMPT, raw_path=tmp_path / "2026-11-29.json"
+        )
+
+        assert not stale.exists()
+
+
 class TestTokenUsage:
     def test_the_reasoning_split_is_shown_when_reported(self):
         usage = TokenUsage(max_tokens=100)
@@ -354,13 +386,3 @@ class TestTokenUsage:
         usage.add(output_tokens=60)
 
         assert "reasoning" not in usage.format()
-
-
-class TestTruncatedResponse:
-    def test_it_is_not_retried(self, tmp_path: Path):
-        """The retry asks for the same output, so it would truncate again."""
-        scorer = TruncatingScorer()
-        with pytest.raises(TruncatedResponseError):
-            score_day(scorer, [], PROMPT, raw_path=tmp_path / "2026-11-29.json")
-
-        assert scorer.calls == 1

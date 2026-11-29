@@ -238,8 +238,8 @@ Either way only that feed is affected: no other runner reads its files or its st
 **When scoring fails.** A response that does not validate is retried once with the error appended.
 A second failure publishes nothing and exits non-zero, so the previous feed stays served and a bad day costs one missing day.
 A truncated response (`max_tokens`) or a declined request fails the same way rather than producing a short day.
-The raw response is kept at `state/<name>/response/DATE.json` either way.
-A truncated one is not retried, and its error says how many output tokens were spent, and how many on reasoning when the API says.
+The raw response is kept at `state/<name>/response/DATE.json`.
+A truncated one is not retried, and goes to `DATE.truncated.txt` beside it instead, where replay never reads it; the error says how many output tokens were spent, and how many on reasoning when the API says.
 The run report's `Tokens` line shows the largest reply against `max_tokens` on a normal day, so a feed creeping towards its limit shows before it hits it.
 
 **Only CI publishes.** `curate-run` stops at `build/` unless `--deploy` is given, and the deploy credentials exist only as CI secrets.

@@ -435,14 +435,15 @@ Every stage boundary is a file (D4). That is what makes replay possible: a saved
 re-scored or re-selected without refetching anything.
 
 ```text
-eval/corpus/DATE.jsonl     the day's candidates                     (fetch)
-state/response/DATE.json   the model's raw answer, saved unparsed   (score)
-state/paywall.jsonl        whether each graded article can be read  (paywall)
-state/selections/DATE.json what was picked, with the arithmetic     (select)
-state/published.jsonl      every entry ever published               (render)
-state/feed.json            the hash of what was written             (render)
-build/…/feed.xml           the feed itself                          (render)
-state/deploy.json          the hash of what was last uploaded       (deploy)
+eval/corpus/DATE.jsonl             the day's candidates                             (fetch)
+state/response/DATE.json           the model's raw answer, saved unparsed           (score)
+state/response/DATE.truncated.txt  an answer cut off at max_tokens, never replayed  (score)
+state/paywall.jsonl                whether each graded article can be read          (paywall)
+state/selections/DATE.json         what was picked, with the arithmetic             (select)
+state/published.jsonl              every entry ever published                       (render)
+state/feed.json                    the hash of what was written                     (render)
+build/…/feed.xml                   the feed itself                                  (render)
+state/deploy.json                  the hash of what was last uploaded               (deploy)
 ```
 
 Each of those sits under its own runner's directory — `state/FEED/…`,
