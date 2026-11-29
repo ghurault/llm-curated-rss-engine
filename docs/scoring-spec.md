@@ -6,6 +6,7 @@ judgements become a ranking.
 
 **This document is never loaded into a prompt.**
 The model receives `src/curated_feed/prompt.md` and the runner's `editorial-policy.md`.
+Its response format is defined there, in §8: a graded record needs only `index` and `consequence`, and an absent judgement reads as none — no topics, no penalties, not durable, no duplicates, one independent source, not discretionary.
 The floor, the item cap and the assembly rules are deliberately withheld from it: a model that
 knows there are ten slots fills them, and one that knows the floor pre-filters against it.
 Handing this document to a chat session by hand is a different matter — that is what Phase 0

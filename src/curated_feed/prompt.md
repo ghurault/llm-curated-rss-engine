@@ -92,7 +92,7 @@ Do not grade the others separately.
 
 **`independent_sources`** is how many outlets in the group report the story independently.
 Many outlets rewriting a single press release is virality rather than significance: near-identical wording counts as one source, not many.
-An article standing alone has `independent_sources` of 1 and an empty `duplicates` list.
+An article standing alone has `independent_sources` of 1 and no `duplicates`, so its record leaves both out (§8).
 
 ## 7. Discretionary
 
@@ -116,40 +116,43 @@ Return JSON with two keys, `dropped` and `graded`.
 An article appearing nowhere was never considered, and nothing afterwards can tell that it was missed.
 Check this before returning.
 
-The shape, with angle brackets standing for names taken from the editorial policy:
+**Leave out every field that is at its default.**
+Only `index` and `consequence` are required; an absent field means the default below, so writing it out only lengthens the response.
+
+| Field                               | Default |
+| ----------------------------------- | ------- |
+| `topics`, `penalties`, `duplicates` | `[]`    |
+| `durable`, `discretionary`          | `false` |
+| `independent_sources`               | `1`     |
+| `discretionary_reason`              | `null`  |
+
+One exception: whenever `duplicates` is not empty, give `independent_sources` too, even when it is 1, so that the count is always a judgement and never an omission.
+
+The shape, laid out for reading, with angle brackets standing for names taken from the editorial policy.
+The first record has every field set, the second only some, and the third is the short form most records take:
 
 ```json
 {
-  "dropped": {
-    "no-substance": [1, 2, 5, 9],
-    "excluded:<rule>": [3, 17]
-  },
+  "dropped": { "no-substance": [1, 2, 5, 9], "excluded:<rule>": [3, 17] },
   "graded": [
     {
       "index": 8,
       "consequence": 3,
       "topics": ["<topic>"],
-      "penalties": [],
-      "durable": false,
+      "penalties": ["<rule>"],
+      "durable": true,
       "duplicates": [12, 40],
       "independent_sources": 2,
-      "discretionary": false,
-      "discretionary_reason": null
+      "discretionary": true,
+      "discretionary_reason": "<clause>"
     },
-    {
-      "index": 22,
-      "consequence": 1,
-      "topics": [],
-      "penalties": ["<rule>"],
-      "durable": false,
-      "duplicates": [],
-      "independent_sources": 1,
-      "discretionary": false,
-      "discretionary_reason": null
-    }
+    { "index": 14, "consequence": 2, "topics": ["<topic>"] },
+    { "index": 22, "consequence": 1 }
   ]
 }
 ```
+
+Return it minified, not laid out like this: no indentation, no line breaks, no space after `:` or `,`.
 
 No other keys and no fields beyond those shown.
 Return the JSON on its own — no Markdown code fence, no preamble, nothing after it.

@@ -108,7 +108,53 @@ class TestGraded:
             Graded(index=4, consequence=2, duplicates=[7, 7])
 
 
+FULL_RESPONSE = """{
+  "dropped": {"no-substance": [1]},
+  "graded": [
+    {
+      "index": 2,
+      "consequence": 3,
+      "topics": ["a topic"],
+      "penalties": [],
+      "durable": false,
+      "duplicates": [3],
+      "independent_sources": 2,
+      "discretionary": false,
+      "discretionary_reason": null
+    },
+    {
+      "index": 4,
+      "consequence": 1,
+      "topics": [],
+      "penalties": [],
+      "durable": false,
+      "duplicates": [],
+      "independent_sources": 1,
+      "discretionary": false,
+      "discretionary_reason": null
+    }
+  ]
+}"""
+COMPACT_RESPONSE = (
+    '{"dropped":{"no-substance":[1]},"graded":['
+    '{"index":2,"consequence":3,"topics":["a topic"],"duplicates":[3],'
+    '"independent_sources":2},{"index":4,"consequence":1}]}'
+)
+
+
 class TestResponse:
+    def test_the_compact_form_parses_to_the_full_one(self):
+        """Saved days in the full form keep replaying beside compact ones."""
+        assert Response.model_validate_json(COMPACT_RESPONSE) == (
+            Response.model_validate_json(FULL_RESPONSE)
+        )
+
+    def test_the_compact_form_still_rejects_unknown_fields(self):
+        with pytest.raises(ValidationError):
+            Response.model_validate_json(
+                '{"graded":[{"index":1,"consequence":1,"score":3}]}'
+            )
+
     def test_two_records_for_one_article_are_rejected(self):
         with pytest.raises(ValidationError):
             Response(

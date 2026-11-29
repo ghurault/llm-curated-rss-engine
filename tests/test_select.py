@@ -15,6 +15,7 @@ from curated_feed.models import (
     SelectionResult,
     Verdict,
 )
+from curated_feed.score import parse_response
 from curated_feed.select import BELOW_FLOOR, PAYWALLED, UNACCOUNTED, select_day
 
 NOW = datetime(2026, 8, 9, 6, 0, tzinfo=UTC)
@@ -302,6 +303,35 @@ class TestScore:
 # --------------------------------------------------------------------------- #
 # Assembly
 # --------------------------------------------------------------------------- #
+
+
+class TestCompactResponse:
+    """Leaving a default out changes nothing that selection decides."""
+
+    def test_a_day_selects_alike_in_either_form(self):
+        candidates = make_candidates(8)
+        candidates[5] = candidates[5].model_copy(update={"published_at": STALE})
+        response = Response(
+            dropped={"no-substance": [8]},
+            graded=[
+                Graded(index=1, consequence=3, topics=["a"], duplicates=[2, 3]),
+                Graded(index=4, consequence=3, independent_sources=3, duplicates=[5]),
+                Graded(index=6, consequence=3, penalties=["chrome"], durable=True),
+                Graded(
+                    index=7,
+                    consequence=1,
+                    discretionary=True,
+                    discretionary_reason="an unfamiliar angle",
+                ),
+            ],
+        )
+        full = parse_response(response.model_dump_json(indent=2))
+        compact = parse_response(response.model_dump_json(exclude_defaults=True))
+
+        expected = select(full, candidates)
+
+        assert expected.selected
+        assert select(compact, candidates) == expected
 
 
 class TestAssembly:
