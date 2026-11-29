@@ -158,16 +158,14 @@ jobs:
 
   # Moving the pin stays a reviewed merge, since it is what callers upgrade to;
   # only the copying is automated. One branch, so a burst of merges leaves one
-  # pull request, for the newest image. Needs "Allow GitHub Actions to create and
-  # approve pull requests", and no workflow runs on what GITHUB_TOKEN opens.
+  # pull request, for the newest image.
   pin:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
 
     steps:
       - uses: actions/checkout@v7
@@ -181,8 +179,12 @@ jobs:
           sed -i -E "s|^( +image: )ghcr\.io/[^@ ]+@sha256:[0-9a-f]{64}$|\1$PINNED|" .github/workflows/curate.yml
           grep -qxF "      image: $PINNED" .github/workflows/curate.yml
 
+      # GITHUB_TOKEN cannot push a change to a workflow file, which curate.yml
+      # is. PIN_IMAGE_TOKEN is a fine-grained token on this repository alone,
+      # with read and write on contents, pull requests and workflows.
       - uses: peter-evans/create-pull-request@v7
         with:
+          token: ${{ secrets.PIN_IMAGE_TOKEN }}
           branch: bot/pin-image
           delete-branch: true
           commit-message: "ci: pin curate.yml to the image published from ${{ github.sha }}"
