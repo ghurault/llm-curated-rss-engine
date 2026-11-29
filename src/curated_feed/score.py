@@ -83,6 +83,10 @@ class TokenUsage:
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
     unreported_calls: int = 0
+    # None until a call reports it: many servers never split reasoning out.
+    reasoning_tokens: int | None = None
+    max_tokens: int | None = None
+    peak_output_tokens: int = 0
 
     def add(
         self,
@@ -91,6 +95,7 @@ class TokenUsage:
         output_tokens: int = 0,
         cache_read_tokens: int = 0,
         cache_write_tokens: int = 0,
+        reasoning_tokens: int | None = None,
     ) -> None:
         """Fold one response's usage into the running total."""
         self.calls += 1
@@ -98,6 +103,9 @@ class TokenUsage:
         self.output_tokens += output_tokens
         self.cache_read_tokens += cache_read_tokens
         self.cache_write_tokens += cache_write_tokens
+        self.peak_output_tokens = max(self.peak_output_tokens, output_tokens)
+        if reasoning_tokens is not None:
+            self.reasoning_tokens = (self.reasoning_tokens or 0) + reasoning_tokens
 
     def add_unreported(self) -> None:
         """Count a call whose usage the server did not report.
@@ -122,6 +130,10 @@ class TokenUsage:
             f"{self.input_tokens} in ({self.cache_read_tokens} cached), "
             f"{self.output_tokens} out"
         )
+        if self.reasoning_tokens is not None:
+            line += f" (reasoning {self.reasoning_tokens})"
+        if self.max_tokens and self.calls > self.unreported_calls:
+            line += f"; largest reply {self.peak_output_tokens} of {self.max_tokens}"
         if self.unreported_calls:
             line += f"; usage not reported for {self.unreported_calls}"
         return line

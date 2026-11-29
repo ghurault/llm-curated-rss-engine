@@ -65,7 +65,7 @@ class OpenAICompatibleScorer:
         self.model = model
         self.max_tokens = max_tokens
         self.effort = effort
-        self.usage = TokenUsage()
+        self.usage = TokenUsage(max_tokens=max_tokens)
         self._client = client or build_client(
             base_url=base_url, timeout_seconds=timeout_seconds
         )
@@ -170,7 +170,14 @@ def _record_usage(total: TokenUsage, usage: object | None) -> None:
         input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
         output_tokens=getattr(usage, "completion_tokens", 0) or 0,
         cache_read_tokens=getattr(details, "cached_tokens", 0) or 0,
+        reasoning_tokens=_reasoning_tokens(usage),
     )
+
+
+def _reasoning_tokens(usage: object | None) -> int | None:
+    """The reasoning share of the output, which many servers leave out."""
+    details = getattr(usage, "completion_tokens_details", None)
+    return getattr(details, "reasoning_tokens", None)
 
 
 def _check_reply(reply: _Reply) -> None:

@@ -13,6 +13,7 @@ from curated_feed.score import (
     FileScorer,
     ScoreError,
     StubScorer,
+    TokenUsage,
     make_scorer,
     parse_response,
     read_response,
@@ -313,3 +314,27 @@ class TestScoreDay:
             score_day(scorer, [], PROMPT, raw_path=tmp_path / "response.json")
 
         assert scorer.calls == EXPECTED_ATTEMPTS
+
+
+class TestTokenUsage:
+    def test_the_reasoning_split_is_shown_when_reported(self):
+        usage = TokenUsage(max_tokens=100)
+        usage.add(input_tokens=5, output_tokens=60, reasoning_tokens=40)
+
+        assert usage.format() == (
+            "1 call, 5 in (0 cached), 60 out (reasoning 40); largest reply 60 of 100"
+        )
+
+    def test_the_largest_reply_is_measured_per_call(self):
+        """The ceiling is per call, so a retry must not add to the comparison."""
+        usage = TokenUsage(max_tokens=100)
+        usage.add(output_tokens=60)
+        usage.add(output_tokens=70)
+
+        assert usage.format().endswith("130 out; largest reply 70 of 100")
+
+    def test_a_split_reported_by_neither_call_is_left_out(self):
+        usage = TokenUsage(max_tokens=100)
+        usage.add(output_tokens=60)
+
+        assert "reasoning" not in usage.format()

@@ -28,6 +28,7 @@ from fakes import (
 PROMPT = Prompt(documents="POLICY DOCUMENTS", candidates="[1] A title\n    A summary.")
 MODEL = "claude-opus-5"
 MAX_TOKENS = 32000
+THINKING_TOKENS = 27410
 
 
 def make_scorer(client: FakeClient, **kwargs) -> AnthropicScorer:
@@ -183,3 +184,11 @@ class TestUsage:
             scorer.generate([], PROMPT)
 
         assert scorer.usage.output_tokens == OUTPUT_TOKENS
+
+    def test_a_complete_response_records_the_split(self):
+        client = FakeClient(make_message(thinking_tokens=THINKING_TOKENS))
+        scorer = make_scorer(client)
+        scorer.generate([], PROMPT)
+
+        assert scorer.usage.reasoning_tokens == THINKING_TOKENS
+        assert f"of {MAX_TOKENS}" in scorer.usage.format()

@@ -27,8 +27,25 @@ def make_message(
     *,
     stop_reason: str = "end_turn",
     stop_details=None,
+    output_tokens: int = OUTPUT_TOKENS,
+    thinking_tokens: int | None = None,
+    is_usage_reported: bool = True,
 ):
-    """A stand-in for the SDK's Message, carrying only what the scorer reads."""
+    """A stand-in for the SDK's Message, carrying only what the scorer reads.
+
+    The thinking split is absent unless given, as on a response without it.
+    """
+    usage = SimpleNamespace(
+        input_tokens=INPUT_TOKENS,
+        output_tokens=output_tokens,
+        cache_read_input_tokens=CACHE_READ_TOKENS,
+        cache_creation_input_tokens=0,
+        output_tokens_details=(
+            None
+            if thinking_tokens is None
+            else SimpleNamespace(thinking_tokens=thinking_tokens)
+        ),
+    )
     return SimpleNamespace(
         content=[
             SimpleNamespace(type="thinking", thinking=""),
@@ -36,12 +53,7 @@ def make_message(
         ],
         stop_reason=stop_reason,
         stop_details=stop_details,
-        usage=SimpleNamespace(
-            input_tokens=INPUT_TOKENS,
-            output_tokens=OUTPUT_TOKENS,
-            cache_read_input_tokens=CACHE_READ_TOKENS,
-            cache_creation_input_tokens=0,
-        ),
+        usage=usage if is_usage_reported else None,
     )
 
 
@@ -99,9 +111,14 @@ def make_chunks(
     *,
     finish_reason: str = "stop",
     refusal: str | None = None,
+    completion_tokens: int = CHAT_COMPLETION_TOKENS,
+    reasoning_tokens: int | None = None,
     is_usage_reported: bool = True,
 ):
-    """A stand-in for one streamed completion, carrying only what the scorer reads."""
+    """A stand-in for one streamed completion, carrying only what the scorer reads.
+
+    The reasoning split is absent unless given, as many servers leave it out.
+    """
     half = len(text) // 2
     chunks = [
         _chunk(SimpleNamespace(content=None, reasoning_content="Thinking...")),
@@ -117,9 +134,14 @@ def make_chunks(
                 choices=[],
                 usage=SimpleNamespace(
                     prompt_tokens=CHAT_PROMPT_TOKENS,
-                    completion_tokens=CHAT_COMPLETION_TOKENS,
+                    completion_tokens=completion_tokens,
                     prompt_tokens_details=SimpleNamespace(
                         cached_tokens=CHAT_CACHED_TOKENS
+                    ),
+                    completion_tokens_details=(
+                        None
+                        if reasoning_tokens is None
+                        else SimpleNamespace(reasoning_tokens=reasoning_tokens)
                     ),
                 ),
             )

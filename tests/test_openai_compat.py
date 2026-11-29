@@ -26,6 +26,7 @@ PROMPT = Prompt(documents="POLICY DOCUMENTS", candidates="[1] A title\n    A sum
 MODEL = "an-open-model"
 MAX_TOKENS = 32000
 ATTEMPTS_WITH_RETRY = 2
+REASONING_TOKENS = 27410
 
 
 def make_scorer(client: FakeChatClient, **kwargs) -> OpenAICompatibleScorer:
@@ -209,3 +210,11 @@ class TestUsage:
             scorer.generate([], PROMPT)
 
         assert scorer.usage.output_tokens == CHAT_COMPLETION_TOKENS
+
+    def test_a_complete_response_records_the_split(self):
+        chunks = make_chunks(reasoning_tokens=REASONING_TOKENS)
+        scorer = make_scorer(FakeChatClient(chunks))
+        scorer.generate([], PROMPT)
+
+        assert scorer.usage.reasoning_tokens == REASONING_TOKENS
+        assert f"of {MAX_TOKENS}" in scorer.usage.format()

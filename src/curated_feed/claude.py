@@ -54,7 +54,7 @@ class AnthropicScorer:
         self.model = model
         self.max_tokens = max_tokens
         self.effort = effort
-        self.usage = TokenUsage()
+        self.usage = TokenUsage(max_tokens=max_tokens)
         self._client = client or build_client(timeout_seconds)
 
     def generate(
@@ -79,13 +79,7 @@ class AnthropicScorer:
                 f"the Anthropic API call failed: {describe_api_error(exc)}"
             ) from exc
 
-        usage = message.usage
-        self.usage.add(
-            input_tokens=getattr(usage, "input_tokens", 0) or 0,
-            output_tokens=getattr(usage, "output_tokens", 0) or 0,
-            cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
-            cache_write_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
-        )
+        _record_usage(self.usage, getattr(message, "usage", None))
         _check_stop_reason(message)
         return _extract_text(message)
 
@@ -130,6 +124,26 @@ def build_client(timeout_seconds: float | None) -> anthropic.Anthropic:
     if timeout_seconds is None:
         return anthropic.Anthropic()
     return anthropic.Anthropic(timeout=timeout_seconds)
+
+
+def _record_usage(total: TokenUsage, usage: object | None) -> None:
+    """Fold one response's usage into the total, or count it as unreported."""
+    if usage is None:
+        total.add_unreported()
+        return
+    total.add(
+        input_tokens=getattr(usage, "input_tokens", 0) or 0,
+        output_tokens=getattr(usage, "output_tokens", 0) or 0,
+        cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
+        cache_write_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
+        reasoning_tokens=_thinking_tokens(usage),
+    )
+
+
+def _thinking_tokens(usage: object) -> int | None:
+    """The thinking share of the output, which only some responses report."""
+    details = getattr(usage, "output_tokens_details", None)
+    return getattr(details, "thinking_tokens", None)
 
 
 def _check_stop_reason(message: object) -> None:
