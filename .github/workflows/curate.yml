@@ -50,7 +50,7 @@ jobs:
     # Moving the pin is how an engine release reaches the callers, by merging
     # the pull request an `image` run on main opens against this line.
     container:
-      image: ghcr.io/ghurault/llm-curated-rss-engine@sha256:c8ac8480902d56aef8729d2b784929d1129697ecb428754c6b1d9cb1a321a1e4
+      image: curated-feed@sha256:c951711fb02163f01d1ecb573c93b65fc84f4efb5cc4e48f8ef9f31c187ce9b5
     # Container jobs default to `sh`, and "Curate and publish" needs a bash array.
     defaults:
       run:
