@@ -30,7 +30,14 @@ import anthropic
 
 from .models import Candidate
 from .policy import Prompt
-from .score import RETRY_INSTRUCTION, ScoreError, TokenUsage, describe_api_error
+from .score import (
+    RETRY_INSTRUCTION,
+    ScoreError,
+    TokenUsage,
+    TruncatedResponseError,
+    describe_api_error,
+    describe_call_usage,
+)
 
 CACHE_CONTROL = {"type": "ephemeral"}
 TRUNCATED = "max_tokens"
@@ -54,7 +61,7 @@ class AnthropicScorer:
         self.model = model
         self.max_tokens = max_tokens
         self.effort = effort
-        self.usage = TokenUsage()
+        self.usage = TokenUsage(max_tokens=max_tokens)
         self._client = client or build_client(timeout_seconds)
 
     def generate(
@@ -79,14 +86,15 @@ class AnthropicScorer:
                 f"the Anthropic API call failed: {describe_api_error(exc)}"
             ) from exc
 
-        usage = message.usage
-        self.usage.add(
-            input_tokens=getattr(usage, "input_tokens", 0) or 0,
-            output_tokens=getattr(usage, "output_tokens", 0) or 0,
-            cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
-            cache_write_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
-        )
-        _check_stop_reason(message)
+        usage = getattr(message, "usage", None)
+        _record_usage(self.usage, usage)
+        if getattr(message, "stop_reason", None) == TRUNCATED:
+            raise TruncatedResponseError(
+                _join_text(message),
+                stop_reason=TRUNCATED,
+                usage=_describe_usage(usage, max_tokens=self.max_tokens),
+            )
+        _check_refusal(message)
         return _extract_text(message)
 
     def _build_request(self, prompt: Prompt, *, feedback: str | None) -> dict:
@@ -132,28 +140,66 @@ def build_client(timeout_seconds: float | None) -> anthropic.Anthropic:
     return anthropic.Anthropic(timeout=timeout_seconds)
 
 
-def _check_stop_reason(message: object) -> None:
-    """Refuse to treat a cut-short or declined response as a day's judgement."""
-    stop_reason = getattr(message, "stop_reason", None)
-    if stop_reason == TRUNCATED:
-        raise ScoreError(
-            "the response hit max_tokens and is truncated; raise [score] max_tokens. "
-            "A truncated response is a hard failure because half a day's judgements "
-            "is indistinguishable from a quiet day."
+def _record_usage(total: TokenUsage, usage: object | None) -> None:
+    """Fold one response's usage into the total, or count it as unreported."""
+    if usage is None:
+        total.add_unreported()
+        return
+    total.add(
+        input_tokens=getattr(usage, "input_tokens", 0) or 0,
+        output_tokens=getattr(usage, "output_tokens", 0) or 0,
+        cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
+        cache_write_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
+        reasoning_tokens=_thinking_tokens(usage),
+    )
+
+
+def _describe_usage(usage: object | None, *, max_tokens: int) -> str:
+    """One response's counts for an error message, input including the cache."""
+    if usage is None:
+        return describe_call_usage(max_tokens=max_tokens)
+    input_tokens = sum(
+        getattr(usage, name, 0) or 0
+        for name in (
+            "input_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
         )
-    if stop_reason == REFUSED:
+    )
+    return describe_call_usage(
+        max_tokens=max_tokens,
+        output_tokens=getattr(usage, "output_tokens", None),
+        reasoning_tokens=_thinking_tokens(usage),
+        input_tokens=input_tokens,
+    )
+
+
+def _thinking_tokens(usage: object) -> int | None:
+    """The thinking share of the output, which only some responses report."""
+    details = getattr(usage, "output_tokens_details", None)
+    return getattr(details, "thinking_tokens", None)
+
+
+def _check_refusal(message: object) -> None:
+    """Refuse to treat a declined response as a day's judgement."""
+    if getattr(message, "stop_reason", None) == REFUSED:
         details = getattr(message, "stop_details", None)
         category = getattr(details, "category", None) or "unspecified"
         raise ScoreError(f"the model declined the request ({category})")
 
 
 def _extract_text(message: object) -> str:
+    """The text blocks, joined, refusing a response that has none."""
+    text = _join_text(message)
+    if not text:
+        raise ScoreError("the response contained no text blocks")
+    return text
+
+
+def _join_text(message: object) -> str:
     """The text blocks, joined. Thinking blocks carry no text and are skipped."""
-    blocks = [
+    return "".join(
         block.text
         for block in getattr(message, "content", [])
         if getattr(block, "type", None) == "text" and block.text
-    ]
-    if not blocks:
-        raise ScoreError("the response contained no text blocks")
-    return "".join(blocks)
+    )

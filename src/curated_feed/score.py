@@ -51,6 +51,7 @@ THINK_CLOSE = "</think>"
 NO_SUBSTANCE = "no-substance"
 MAX_ATTEMPTS = 2
 RESPONSE_STAGE = "response"
+TRUNCATED_SUFFIX = ".truncated.txt"
 
 
 RETRY_INSTRUCTION = (
@@ -61,6 +62,34 @@ RETRY_INSTRUCTION = (
 
 class ScoreError(Exception):
     """Raised when a usable response cannot be obtained."""
+
+
+class TruncatedResponseError(ScoreError):
+    """The response stopped at the output limit.
+
+    It carries the text that did arrive, so that `score_day` can keep it for a
+    person to read, and the token counts that say where the budget went.
+    """
+
+    def __init__(self, text: str, *, stop_reason: str, usage: str) -> None:
+        super().__init__(text)
+        self.text = text
+        self.stop_reason = stop_reason
+        self.usage = usage
+        self.saved_at: Path | None = None
+
+    def __str__(self) -> str:
+        """The explanation, the counts and, once saved, where the text went."""
+        message = (
+            "the response stopped at the output limit"
+            f' (stop reason "{self.stop_reason}") and is truncated;'
+            " raise [score] max_tokens. A truncated response is a hard failure"
+            " because half a day's judgements is indistinguishable from"
+            f" a quiet day.\n{self.usage}"
+        )
+        if self.saved_at is not None:
+            message += f"\nThe truncated text is saved at {self.saved_at}."
+        return message
 
 
 # --------------------------------------------------------------------------- #
@@ -83,6 +112,10 @@ class TokenUsage:
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
     unreported_calls: int = 0
+    # None until a call reports it: many servers never split reasoning out.
+    reasoning_tokens: int | None = None
+    max_tokens: int | None = None
+    peak_output_tokens: int = 0
 
     def add(
         self,
@@ -91,6 +124,7 @@ class TokenUsage:
         output_tokens: int = 0,
         cache_read_tokens: int = 0,
         cache_write_tokens: int = 0,
+        reasoning_tokens: int | None = None,
     ) -> None:
         """Fold one response's usage into the running total."""
         self.calls += 1
@@ -98,6 +132,9 @@ class TokenUsage:
         self.output_tokens += output_tokens
         self.cache_read_tokens += cache_read_tokens
         self.cache_write_tokens += cache_write_tokens
+        self.peak_output_tokens = max(self.peak_output_tokens, output_tokens)
+        if reasoning_tokens is not None:
+            self.reasoning_tokens = (self.reasoning_tokens or 0) + reasoning_tokens
 
     def add_unreported(self) -> None:
         """Count a call whose usage the server did not report.
@@ -122,9 +159,42 @@ class TokenUsage:
             f"{self.input_tokens} in ({self.cache_read_tokens} cached), "
             f"{self.output_tokens} out"
         )
+        if self.reasoning_tokens is not None:
+            line += f" (reasoning {self.reasoning_tokens})"
+        if self.max_tokens and self.calls > self.unreported_calls:
+            line += f"; largest reply {self.peak_output_tokens} of {self.max_tokens}"
         if self.unreported_calls:
             line += f"; usage not reported for {self.unreported_calls}"
         return line
+
+
+def describe_call_usage(
+    *,
+    max_tokens: int,
+    output_tokens: int | None = None,
+    reasoning_tokens: int | None = None,
+    input_tokens: int | None = None,
+) -> str:
+    """One call's token counts, leaving out whatever the provider did not give.
+
+    >>> describe_call_usage(
+    ...     max_tokens=100, output_tokens=100, reasoning_tokens=80, input_tokens=7
+    ... )
+    'output 100 of 100 tokens (reasoning 80), input 7'
+    >>> describe_call_usage(max_tokens=100, output_tokens=100)
+    'output 100 of 100 tokens'
+    >>> describe_call_usage(max_tokens=100)
+    'usage not reported'
+    """
+    parts = []
+    if output_tokens is not None:
+        output = f"output {output_tokens} of {max_tokens} tokens"
+        if reasoning_tokens is not None:
+            output += f" (reasoning {reasoning_tokens})"
+        parts.append(output)
+    if input_tokens is not None:
+        parts.append(f"input {input_tokens}")
+    return ", ".join(parts) or "usage not reported"
 
 
 def describe_api_error(exc: Exception) -> str:
@@ -267,13 +337,22 @@ def score_day(
     a response that fails validation can still be read afterwards — fence and
     all, since what is saved is what arrived. The last attempt is the one left
     on disk.
+
+    A truncated response is not retried, since the retry would hit the same
+    limit. Its text goes to a name of its own beside `raw_path`, which replay
+    never reads, and a later success on the same day removes it.
     """
+    truncated_path = raw_path.with_suffix(TRUNCATED_SUFFIX)
     feedback: str | None = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
-        raw = scorer.generate(candidates, prompt, feedback=feedback)
+        try:
+            raw = scorer.generate(candidates, prompt, feedback=feedback)
+        except TruncatedResponseError as exc:
+            exc.saved_at = write_text_artifact(truncated_path, exc.text)
+            raise
         write_text_artifact(raw_path, raw)
         try:
-            return parse_response(raw)
+            response = parse_response(raw)
         except ValidationError as exc:
             feedback = _describe(exc)
             if attempt == MAX_ATTEMPTS:
@@ -281,6 +360,9 @@ def score_day(
                     f"the {scorer.name} scorer returned an invalid response twice; "
                     f"the last is saved at {raw_path}. Final error: {feedback}"
                 ) from exc
+            continue
+        truncated_path.unlink(missing_ok=True)
+        return response
     raise AssertionError("unreachable: the loop either returns or raises")
 
 

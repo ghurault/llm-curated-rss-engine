@@ -13,6 +13,8 @@ from curated_feed.score import (
     FileScorer,
     ScoreError,
     StubScorer,
+    TokenUsage,
+    TruncatedResponseError,
     make_scorer,
     parse_response,
     read_response,
@@ -134,6 +136,21 @@ class FlakyScorer:
         if self.calls < self.until:
             return '{"graded": [{"index": 0, "consequence": 9}]}'
         return '{"dropped": {}, "graded": []}'
+
+
+class TruncatingScorer:
+    """Stops at the output limit, as a provider scorer reports it."""
+
+    name = "truncating"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def generate(self, candidates, prompt, *, feedback=None) -> str:
+        self.calls += 1
+        raise TruncatedResponseError(
+            '{"dropped": {', stop_reason="length", usage="usage not reported"
+        )
 
 
 class TestUnfence:
@@ -313,3 +330,59 @@ class TestScoreDay:
             score_day(scorer, [], PROMPT, raw_path=tmp_path / "response.json")
 
         assert scorer.calls == EXPECTED_ATTEMPTS
+
+
+class TestTruncatedResponse:
+    """The truncated text is kept for a person, never for replay."""
+
+    def test_it_is_saved_beside_the_response_under_another_name(self, tmp_path: Path):
+        path = tmp_path / "2026-11-29.json"
+        with pytest.raises(ScoreError, match=r"2026-11-29\.truncated\.txt"):
+            score_day(TruncatingScorer(), [], PROMPT, raw_path=path)
+
+        assert (tmp_path / "2026-11-29.truncated.txt").read_text(
+            encoding="utf-8"
+        ) == '{"dropped": {'
+        assert not path.exists()
+
+    def test_it_is_not_retried(self, tmp_path: Path):
+        """The retry asks for the same output, so it would truncate again."""
+        scorer = TruncatingScorer()
+        with pytest.raises(TruncatedResponseError):
+            score_day(scorer, [], PROMPT, raw_path=tmp_path / "2026-11-29.json")
+
+        assert scorer.calls == 1
+
+    def test_a_later_success_removes_it(self, tmp_path: Path):
+        """A leftover would suggest the day that published was cut short."""
+        stale = tmp_path / "2026-11-29.truncated.txt"
+        stale.write_text("{", encoding="utf-8")
+        score_day(
+            FlakyScorer(until=1), [], PROMPT, raw_path=tmp_path / "2026-11-29.json"
+        )
+
+        assert not stale.exists()
+
+
+class TestTokenUsage:
+    def test_the_reasoning_split_is_shown_when_reported(self):
+        usage = TokenUsage(max_tokens=100)
+        usage.add(input_tokens=5, output_tokens=60, reasoning_tokens=40)
+
+        assert usage.format() == (
+            "1 call, 5 in (0 cached), 60 out (reasoning 40); largest reply 60 of 100"
+        )
+
+    def test_the_largest_reply_is_measured_per_call(self):
+        """The ceiling is per call, so a retry must not add to the comparison."""
+        usage = TokenUsage(max_tokens=100)
+        usage.add(output_tokens=60)
+        usage.add(output_tokens=70)
+
+        assert usage.format().endswith("130 out; largest reply 70 of 100")
+
+    def test_a_split_reported_by_neither_call_is_left_out(self):
+        usage = TokenUsage(max_tokens=100)
+        usage.add(output_tokens=60)
+
+        assert "reasoning" not in usage.format()

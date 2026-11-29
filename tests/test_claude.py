@@ -16,7 +16,7 @@ import pytest
 
 from curated_feed.claude import AnthropicScorer
 from curated_feed.policy import Prompt
-from curated_feed.score import ScoreError
+from curated_feed.score import ScoreError, TruncatedResponseError
 from fakes import (
     CACHE_READ_TOKENS,
     INPUT_TOKENS,
@@ -28,6 +28,9 @@ from fakes import (
 PROMPT = Prompt(documents="POLICY DOCUMENTS", candidates="[1] A title\n    A summary.")
 MODEL = "claude-opus-5"
 MAX_TOKENS = 32000
+THINKING_TOKENS = 27410
+PARTIAL = '{"dropped": {"no-substance": [1, 2'
+INPUT_TOTAL = INPUT_TOKENS + CACHE_READ_TOKENS
 
 
 def make_scorer(client: FakeClient, **kwargs) -> AnthropicScorer:
@@ -183,3 +186,63 @@ class TestUsage:
             scorer.generate([], PROMPT)
 
         assert scorer.usage.output_tokens == OUTPUT_TOKENS
+
+    def test_a_complete_response_records_the_split(self):
+        client = FakeClient(make_message(thinking_tokens=THINKING_TOKENS))
+        scorer = make_scorer(client)
+        scorer.generate([], PROMPT)
+
+        assert scorer.usage.reasoning_tokens == THINKING_TOKENS
+        assert f"of {MAX_TOKENS}" in scorer.usage.format()
+
+
+class TestTruncation:
+    """A truncated response says how the output budget was spent."""
+
+    def truncate(self, **kwargs) -> TruncatedResponseError:
+        message = make_message(
+            PARTIAL, stop_reason="max_tokens", output_tokens=MAX_TOKENS, **kwargs
+        )
+        with pytest.raises(TruncatedResponseError) as caught:
+            make_scorer(FakeClient(message)).generate([], PROMPT)
+        return caught.value
+
+    def test_it_reports_the_thinking_split(self):
+        error = self.truncate(thinking_tokens=THINKING_TOKENS)
+
+        assert (
+            f"output {MAX_TOKENS} of {MAX_TOKENS} tokens "
+            f"(reasoning {THINKING_TOKENS}), input {INPUT_TOTAL}"
+        ) in str(error)
+
+    def test_it_reports_the_total_when_there_is_no_split(self):
+        error = self.truncate()
+
+        assert f"output {MAX_TOKENS} of {MAX_TOKENS} tokens, input {INPUT_TOTAL}" in (
+            str(error)
+        )
+        assert "reasoning" not in str(error)
+
+    def test_missing_usage_is_said_rather_than_printed_as_none(self):
+        error = self.truncate(is_usage_reported=False)
+
+        assert "usage not reported" in str(error)
+        assert "None" not in str(error)
+
+    def test_it_stays_a_hard_failure_that_says_why(self):
+        error = self.truncate()
+
+        assert isinstance(error, ScoreError)
+        assert 'stop reason "max_tokens"' in str(error)
+        assert "indistinguishable from a quiet day" in str(error)
+
+    def test_it_carries_the_truncated_text(self):
+        assert self.truncate().text == PARTIAL
+
+    def test_a_response_cut_off_while_thinking_carries_no_text(self):
+        """No text block at all is still a truncation, not an empty response."""
+        message = make_message("", stop_reason="max_tokens")
+        with pytest.raises(TruncatedResponseError) as caught:
+            make_scorer(FakeClient(message)).generate([], PROMPT)
+
+        assert caught.value.text == ""

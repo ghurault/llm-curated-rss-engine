@@ -31,7 +31,14 @@ import openai
 
 from .models import Candidate
 from .policy import Prompt
-from .score import RETRY_INSTRUCTION, ScoreError, TokenUsage, describe_api_error
+from .score import (
+    RETRY_INSTRUCTION,
+    ScoreError,
+    TokenUsage,
+    TruncatedResponseError,
+    describe_api_error,
+    describe_call_usage,
+)
 
 TRUNCATED = "length"
 FILTERED = "content_filter"
@@ -65,7 +72,7 @@ class OpenAICompatibleScorer:
         self.model = model
         self.max_tokens = max_tokens
         self.effort = effort
-        self.usage = TokenUsage()
+        self.usage = TokenUsage(max_tokens=max_tokens)
         self._client = client or build_client(
             base_url=base_url, timeout_seconds=timeout_seconds
         )
@@ -93,6 +100,17 @@ class OpenAICompatibleScorer:
             ) from exc
 
         _record_usage(self.usage, reply.usage)
+        if reply.finish_reason == TRUNCATED:
+            raise TruncatedResponseError(
+                "".join(reply.text_parts),
+                stop_reason=TRUNCATED,
+                usage=describe_call_usage(
+                    max_tokens=self.max_tokens,
+                    output_tokens=getattr(reply.usage, "completion_tokens", None),
+                    reasoning_tokens=_reasoning_tokens(reply.usage),
+                    input_tokens=getattr(reply.usage, "prompt_tokens", None),
+                ),
+            )
         _check_reply(reply)
         return "".join(reply.text_parts)
 
@@ -170,17 +188,18 @@ def _record_usage(total: TokenUsage, usage: object | None) -> None:
         input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
         output_tokens=getattr(usage, "completion_tokens", 0) or 0,
         cache_read_tokens=getattr(details, "cached_tokens", 0) or 0,
+        reasoning_tokens=_reasoning_tokens(usage),
     )
 
 
+def _reasoning_tokens(usage: object | None) -> int | None:
+    """The reasoning share of the output, which many servers leave out."""
+    details = getattr(usage, "completion_tokens_details", None)
+    return getattr(details, "reasoning_tokens", None)
+
+
 def _check_reply(reply: _Reply) -> None:
-    """Refuse to treat a cut-short, declined or empty reply as a day's judgement."""
-    if reply.finish_reason == TRUNCATED:
-        raise ScoreError(
-            "the response hit the token ceiling and is truncated; raise [score] "
-            "max_tokens. A truncated response is a hard failure because half a "
-            "day's judgements is indistinguishable from a quiet day."
-        )
+    """Refuse to treat a declined or empty reply as a day's judgement."""
     if reply.refusal_parts:
         raise ScoreError(
             f"the model declined the request: {''.join(reply.refusal_parts)}"
