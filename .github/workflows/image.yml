@@ -1,12 +1,40 @@
 name: image
 
 # The engine's execution environment: built and exercised on every change, and
-# published to GHCR from main once every check below has passed. A configuration
-# repository pins what this publishes by digest; the tags are for finding one.
+# published to GHCR from main once every check below has passed, then proposed to
+# curate.yml as a pull request. A configuration repository pins what this
+# publishes by digest; the tags are for finding one.
 on:
   pull_request:
+    # Files that cannot change the image, curate.yml first: without it, merging
+    # the pin pull request would publish again and open the next one. A denylist,
+    # so a file missing from it costs a redundant publish, never a missed one.
+    paths-ignore: &outside-the-image
+      - .github/workflows/curate.yml
+      - .github/workflows/docs.yml
+      - .github/workflows/quality.yml
+      - .github/workflows/tests.yml
+      - .github/copilot-instructions.md
+      - .github/dependabot.yml
+      - .claude/**
+      - .devcontainer/**
+      - .vscode/**
+      - docs/**
+      - tests/**
+      - .editorconfig
+      - .gitattributes
+      - .gitignore
+      - .pre-commit-config.yaml
+      - CLAUDE.md
+      - CONTRIBUTING.md
+      - Makefile
+      - requirements-dev.txt
+      - scripts/increment-git-tag.sh
+      - taplo.toml
+      - typos.toml
   push:
     branches: [main]
+    paths-ignore: *outside-the-image
 
 permissions:
   contents: read
@@ -26,6 +54,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+      version: ${{ steps.version.outputs.version }}
 
     steps:
       # setuptools_scm reads the version from annotated tags.
@@ -104,6 +135,7 @@ jobs:
       # The image the checks above ran, retagged rather than rebuilt, so what is
       # published is exactly what was verified. `+` is not allowed in a tag.
       - name: Publish
+        id: publish
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -122,3 +154,44 @@ jobs:
             echo "$digest"
             echo "\`\`\`"
           } >> "$GITHUB_STEP_SUMMARY"
+          echo "image=$digest" >> "$GITHUB_OUTPUT"
+
+  # Moving the pin stays a reviewed merge, since it is what callers upgrade to;
+  # only the copying is automated. One branch, so a burst of merges leaves one
+  # pull request, for the newest image. Needs "Allow GitHub Actions to create and
+  # approve pull requests", and no workflow runs on what GITHUB_TOKEN opens.
+  pin:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # Fails rather than opening an empty pull request if the line has changed
+      # shape and the substitution missed it.
+      - name: Move the pin
+        env:
+          PINNED: ${{ needs.build.outputs.image }}
+        run: |
+          sed -i -E "s|^( +image: )ghcr\.io/[^@ ]+@sha256:[0-9a-f]{64}$|\1$PINNED|" .github/workflows/curate.yml
+          grep -qxF "      image: $PINNED" .github/workflows/curate.yml
+
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: bot/pin-image
+          delete-branch: true
+          commit-message: "ci: pin curate.yml to the image published from ${{ github.sha }}"
+          title: "ci: pin curate.yml to the image published from ${{ github.sha }}"
+          body: |
+            Moves the `container:` pin in `curate.yml` to the image that [this run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) built, tested and published from ${{ github.sha }} (version `${{ needs.build.outputs.version }}`):
+
+            ```
+            ${{ needs.build.outputs.image }}
+            ```
+
+            Merging it is the engine release: configuration repositories reach it by moving their `uses: …/curate.yml@<sha>` to the merge commit.
