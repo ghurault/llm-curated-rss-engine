@@ -440,7 +440,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--provider",
-        help="scorer to use (stub, file, anthropic or openai), overriding the config",
+        help=(
+            "scorer to use (stub, file, anthropic or openai), overriding the config;"
+            " empty means no override"
+        ),
     )
     parser.add_argument(
         "--response",
@@ -466,7 +469,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config = load_config(args.config).with_overrides(
             paths={"corpus_dir": args.corpus_dir},
-            score={"provider": args.provider},
+            # Empty is "not given", as in curate-run, so CI can defer to the config.
+            score={"provider": args.provider or None},
         )
         corpus_file, day = resolve_corpus(config.paths.corpus_dir, args.date)
         candidates = read_corpus(corpus_file)

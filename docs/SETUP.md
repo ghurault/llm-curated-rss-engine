@@ -187,6 +187,7 @@ Keep its `concurrency` block where it is: a group named inside a called workflow
 2. **Choose the engine commit.** The `uses:` line pins a full SHA from this repository's `main`, so your daily run changes only when you move it. Keep the example's, or move it and the devcontainer's image together (step 2).
 3. **Uncomment the `pull_request:` and `push:` triggers** in `validate.yml`, which checks the runners and the wiring around them.
 4. **Dispatch `daily` by hand** (**Actions → daily → Run workflow**), first with `stub` to prove the credentials, then with your provider.
+   The `provider` input of `curate.yml` overrides each runner's `[score] provider` for that run; left empty, as the schedule should leave it, the config decides.
 
 ## 11. The schedule
 
