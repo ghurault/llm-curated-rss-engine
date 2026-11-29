@@ -47,8 +47,8 @@ jobs:
   curate:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Moving the pin is how an engine release reaches the callers: take the
-    # digest from the summary of an `image` run on main.
+    # Moving the pin is how an engine release reaches the callers, by merging
+    # the pull request an `image` run on main opens against this line.
     container:
       image: ghcr.io/ghurault/llm-curated-rss-engine@sha256:c8ac8480902d56aef8729d2b784929d1129697ecb428754c6b1d9cb1a321a1e4
     # Container jobs default to `sh`, and "Curate and publish" needs a bash array.
