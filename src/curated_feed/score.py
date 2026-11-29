@@ -63,6 +63,31 @@ class ScoreError(Exception):
     """Raised when a usable response cannot be obtained."""
 
 
+class TruncatedResponseError(ScoreError):
+    """The response stopped at the output limit.
+
+    It carries the text that did arrive and the token counts that say where
+    the budget went.
+    """
+
+    def __init__(self, text: str, *, stop_reason: str, usage: str) -> None:
+        super().__init__(text)
+        self.text = text
+        self.stop_reason = stop_reason
+        self.usage = usage
+
+    def __str__(self) -> str:
+        """The explanation, then the counts."""
+        message = (
+            "the response stopped at the output limit"
+            f' (stop reason "{self.stop_reason}") and is truncated;'
+            " raise [score] max_tokens. A truncated response is a hard failure"
+            " because half a day's judgements is indistinguishable from"
+            f" a quiet day.\n{self.usage}"
+        )
+        return message
+
+
 # --------------------------------------------------------------------------- #
 # Shared by the provider backends
 # --------------------------------------------------------------------------- #
@@ -137,6 +162,35 @@ class TokenUsage:
         if self.unreported_calls:
             line += f"; usage not reported for {self.unreported_calls}"
         return line
+
+
+def describe_call_usage(
+    *,
+    max_tokens: int,
+    output_tokens: int | None = None,
+    reasoning_tokens: int | None = None,
+    input_tokens: int | None = None,
+) -> str:
+    """One call's token counts, leaving out whatever the provider did not give.
+
+    >>> describe_call_usage(
+    ...     max_tokens=100, output_tokens=100, reasoning_tokens=80, input_tokens=7
+    ... )
+    'output 100 of 100 tokens (reasoning 80), input 7'
+    >>> describe_call_usage(max_tokens=100, output_tokens=100)
+    'output 100 of 100 tokens'
+    >>> describe_call_usage(max_tokens=100)
+    'usage not reported'
+    """
+    parts = []
+    if output_tokens is not None:
+        output = f"output {output_tokens} of {max_tokens} tokens"
+        if reasoning_tokens is not None:
+            output += f" (reasoning {reasoning_tokens})"
+        parts.append(output)
+    if input_tokens is not None:
+        parts.append(f"input {input_tokens}")
+    return ", ".join(parts) or "usage not reported"
 
 
 def describe_api_error(exc: Exception) -> str:

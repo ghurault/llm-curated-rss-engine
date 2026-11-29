@@ -13,7 +13,7 @@ import pytest
 
 from curated_feed.openai_compat import OpenAICompatibleScorer, build_client
 from curated_feed.policy import Prompt
-from curated_feed.score import ScoreError
+from curated_feed.score import ScoreError, TruncatedResponseError
 from fakes import (
     CHAT_CACHED_TOKENS,
     CHAT_COMPLETION_TOKENS,
@@ -27,6 +27,7 @@ MODEL = "an-open-model"
 MAX_TOKENS = 32000
 ATTEMPTS_WITH_RETRY = 2
 REASONING_TOKENS = 27410
+PARTIAL = '{"dropped": {"no-substance": [1, 2'
 
 
 def make_scorer(client: FakeChatClient, **kwargs) -> OpenAICompatibleScorer:
@@ -218,3 +219,51 @@ class TestUsage:
 
         assert scorer.usage.reasoning_tokens == REASONING_TOKENS
         assert f"of {MAX_TOKENS}" in scorer.usage.format()
+
+
+class TestTruncation:
+    """A truncated response says how the output budget was spent."""
+
+    def truncate(self, text: str = PARTIAL, **kwargs) -> TruncatedResponseError:
+        chunks = make_chunks(
+            text, finish_reason="length", completion_tokens=MAX_TOKENS, **kwargs
+        )
+        with pytest.raises(TruncatedResponseError) as caught:
+            make_scorer(FakeChatClient(chunks)).generate([], PROMPT)
+        return caught.value
+
+    def test_it_reports_the_reasoning_split(self):
+        error = self.truncate(reasoning_tokens=REASONING_TOKENS)
+
+        assert (
+            f"output {MAX_TOKENS} of {MAX_TOKENS} tokens "
+            f"(reasoning {REASONING_TOKENS}), input {CHAT_PROMPT_TOKENS}"
+        ) in str(error)
+
+    def test_it_reports_the_total_when_there_is_no_split(self):
+        error = self.truncate()
+
+        assert (
+            f"output {MAX_TOKENS} of {MAX_TOKENS} tokens, input {CHAT_PROMPT_TOKENS}"
+        ) in str(error)
+        assert "reasoning" not in str(error)
+
+    def test_missing_usage_is_said_rather_than_printed_as_none(self):
+        error = self.truncate(is_usage_reported=False)
+
+        assert "usage not reported" in str(error)
+        assert "None" not in str(error)
+
+    def test_it_stays_a_hard_failure_that_says_why(self):
+        error = self.truncate()
+
+        assert isinstance(error, ScoreError)
+        assert 'stop reason "length"' in str(error)
+        assert "indistinguishable from a quiet day" in str(error)
+
+    def test_it_carries_the_truncated_text(self):
+        assert self.truncate().text == PARTIAL
+
+    def test_a_response_cut_off_while_reasoning_carries_no_text(self):
+        """No content at all is still a truncation, not an empty response."""
+        assert self.truncate("").text == ""

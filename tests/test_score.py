@@ -14,6 +14,7 @@ from curated_feed.score import (
     ScoreError,
     StubScorer,
     TokenUsage,
+    TruncatedResponseError,
     make_scorer,
     parse_response,
     read_response,
@@ -135,6 +136,21 @@ class FlakyScorer:
         if self.calls < self.until:
             return '{"graded": [{"index": 0, "consequence": 9}]}'
         return '{"dropped": {}, "graded": []}'
+
+
+class TruncatingScorer:
+    """Stops at the output limit, as a provider scorer reports it."""
+
+    name = "truncating"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def generate(self, candidates, prompt, *, feedback=None) -> str:
+        self.calls += 1
+        raise TruncatedResponseError(
+            '{"dropped": {', stop_reason="length", usage="usage not reported"
+        )
 
 
 class TestUnfence:
@@ -338,3 +354,13 @@ class TestTokenUsage:
         usage.add(output_tokens=60)
 
         assert "reasoning" not in usage.format()
+
+
+class TestTruncatedResponse:
+    def test_it_is_not_retried(self, tmp_path: Path):
+        """The retry asks for the same output, so it would truncate again."""
+        scorer = TruncatingScorer()
+        with pytest.raises(TruncatedResponseError):
+            score_day(scorer, [], PROMPT, raw_path=tmp_path / "2026-11-29.json")
+
+        assert scorer.calls == 1
