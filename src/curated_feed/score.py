@@ -466,7 +466,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config = load_config(args.config).with_overrides(
             paths={"corpus_dir": args.corpus_dir},
-            score={"provider": args.provider},
+            # Empty is "not given", as in curate-run, so CI can defer to the config.
+            score={"provider": args.provider or None},
         )
         corpus_file, day = resolve_corpus(config.paths.corpus_dir, args.date)
         candidates = read_corpus(corpus_file)

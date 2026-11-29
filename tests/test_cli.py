@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from curated_feed.cli import PUBLISHING_STAGE, STAGES, main
+from curated_feed import score
+from curated_feed.cli import PUBLISHING_STAGE, STAGES, build_parser, main, stage_argv
 from curated_feed.render import ATOM_NAMESPACE
 
 DAY = "2026-08-08"
@@ -146,6 +147,32 @@ class TestReplay:
 
         assert code != 0
         assert not (workspace / "build").exists()
+
+
+class TestProviderOverride:
+    """An empty `--provider` is no override, so CI can leave the choice to the config."""
+
+    def test_an_empty_provider_is_not_passed_to_scoring(self):
+        args = build_parser().parse_args(["--provider", ""])
+
+        assert "--provider" not in stage_argv("score", args)
+
+    def test_a_named_provider_is_passed_to_scoring(self):
+        args = build_parser().parse_args(["--provider", "openai"])
+
+        assert stage_argv("score", args) == ["--provider", "openai"]
+
+    def test_an_empty_provider_runs_the_configured_scorer(self, workspace: Path):
+        assert replay(workspace, "--provider", "") == 0
+        assert len(feed_entries(workspace)) == STUB_ITEMS
+
+    def test_scoring_alone_treats_an_empty_provider_as_unset(
+        self, workspace: Path, capsys
+    ):
+        config = str(workspace / "config.toml")
+
+        assert score.main(["--config", config, "--date", DAY, "--provider", ""]) == 0
+        assert "with the stub scorer" in capsys.readouterr().out
 
 
 class TestPublishing:
