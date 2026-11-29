@@ -50,7 +50,7 @@ The version comes from annotated git tags via `setuptools_scm`, following [seman
 Every merge to `main` that can change the image publishes one, tagged with its version, `sha-<commit>` and `latest`.
 None of that reaches a configuration repository by itself, which is the point (`docs/ARCHITECTURE.md`, D10):
 
-1. Merge the pull request that `image` run opens from `bot/pin-image`, which moves the `container:` line of [`curate.yml`](.github/workflows/curate.yml) to the new digest. Later merges update that same pull request rather than opening another, and no checks run on it, because `GITHUB_TOKEN` opened it.
+1. Merge the pull request that `image` run opens from `bot/pin-image`, which moves the `container:` line of [`curate.yml`](.github/workflows/curate.yml) to the new digest. Later merges update that same pull request rather than opening another. It is opened with the `PIN_IMAGE_TOKEN` secret, a fine-grained token, because `GITHUB_TOKEN` cannot push a change to a workflow file; when that token expires, the `pin` job fails until it is replaced.
 2. Each configuration repository moves its `uses: …/curate.yml@<commit>` to the commit that merged it, whenever it chooses to.
 
 What `curate.yml` accepts — its inputs, its secret names, the `feeds/<name>/` layout and the cache paths — is what every caller depends on.
